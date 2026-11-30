@@ -111,21 +111,56 @@ function load() {
       return { budget: ok ? s.budget : DEFAULT_BUDGET, tx: s.tx.filter(okTx) };
     }
   } catch (e) { /* first visit or blocked storage */ }
-  return { budget: DEFAULT_BUDGET, tx: sample() };
+  return { budget: DEFAULT_BUDGET, tx: [] };
 }
 
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* storage full or blocked */ }
+  try { localStorage.setItem(KEY, JSON.stringify(state)); }
+  catch (e) { toast("Data save nahi ho paya. Browser storage band ya full hai."); }
+}
+
+/* ---------- Toast (with optional Undo) ---------- */
+let toastTimer;
+function toast(msg, undo) {
+  const t = $("toast"), b = $("toast-undo");
+  $("toast-msg").textContent = msg;
+  b.hidden = !undo;
+  b.onclick = () => { clearTimeout(toastTimer); t.hidden = true; if (undo) undo(); };
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 6000);
+}
+
+/* ---------- Theme ---------- */
+function paintTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $("theme").textContent = t === "dark" ? "☀" : "☾";
+  $("theme").setAttribute("aria-label", t === "dark" ? "Switch to light mode" : "Switch to dark mode");
+}
+
+/* ---------- Download helper (CSV and backup) ---------- */
+function download(name, text, type) {
+  const a = el("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 let state = load();
+const isDemo = () => !state.tx.length;            // no real data yet: show a faded sample
+const view = () => (isDemo() ? sample() : state.tx);
 let filter = "all";
+let lastAdded = "";
 
 /* ---------- Confirm dialog ---------- */
-function ask(msg, onYes) {
+function ask(msg, onYes, label = "Delete") {
   const d = $("confirm");
   if (!d.showModal) { if (window.confirm(msg)) onYes(); return; }
   $("confirm-msg").textContent = msg;
+  $("confirm-yes").textContent = label;
   d.returnValue = "";
   d.onclose = () => { if (d.returnValue === "yes") onYes(); };
   d.showModal();
@@ -151,7 +186,7 @@ function monthSeries() {
       exp: 0,
     });
   }
-  for (const t of state.tx) {
+  for (const t of view()) {
     const m = out.find((x) => x.key === t.date.slice(0, 7));
     if (m) m[t.kind === "income" ? "inc" : "exp"] += t.amt;
   }
@@ -206,18 +241,102 @@ function insight(cur, prev) {
   return `Is mahine ka kharcha pichhle mahine se ${Math.abs(d)}% ${d > 0 ? "zyada" : "kam"} hai (mahina abhi chal raha hai).`;
 }
 
+/* ---------- Count-up numbers ---------- */
+const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const shown = {};
+function countTo(id, target) {
+  const node = $(id), from = shown[id] ?? 0;
+  shown[id] = target;
+  if (calm || from === target) { node.textContent = inr(target); return; }
+  const t0 = performance.now();
+  (function tick(now) {
+    const k = Math.min(1, (now - t0) / 500);
+    node.textContent = inr(Math.round(from + (target - from) * (1 - Math.pow(1 - k, 3))));
+    if (k < 1) requestAnimationFrame(tick);
+  })(t0);
+}
+
+/* ---------- This month's spending by category ---------- */
+function drawBreakdown() {
+  const sums = {};
+  let total = 0;
+  for (const t of view()) {
+    if (t.kind === "expense" && t.date.startsWith(month)) { sums[t.cat] = (sums[t.cat] || 0) + t.amt; total += t.amt; }
+  }
+  const host = $("breakdown");
+  host.replaceChildren();
+  const list = Object.entries(sums).sort((a, b) => b[1] - a[1]);
+  if (!list.length) { host.append(el("p", "cap", "Is mahine abhi koi kharcha nahi hai. Expense add karoge to yahan category-wise dikhega.")); return; }
+  for (const [cat, amt] of list) {
+    const pct = Math.round((amt / total) * 100);
+    const row = el("div", "bk");
+    const top = el("div", "bk-top");
+    top.append(el("span", "", cat), el("span", "muted", `${inr(amt)} (${pct}%)`));
+    const bar = el("div", "bk-bar");
+    const fill = el("span");
+    fill.style.width = pct + "%";
+    bar.append(fill);
+    row.append(top, bar);
+    host.append(row);
+  }
+}
+
+/* ---------- Transaction list (search + filters) ---------- */
+const ICON = { Food: "🍜", Transport: "🚌", "Rent & stay": "🏠", Books: "📚", Mobile: "📱", Groceries: "🛒", Fun: "🎬", Other: "🧾", Scholarship: "🎓", Allowance: "💌", "Part-time": "💼", Refund: "↩️" };
+
+function renderList() {
+  const q = $("q").value.trim().toLowerCase(), fc = $("fcat").value, demo = isDemo();
+  const rows = view()
+    .filter((t) => (filter === "all" || t.kind === filter) && (fc === "all" || t.cat === fc) &&
+      (!q || (t.note + " " + t.cat).toLowerCase().includes(q)))
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.t - a.t))
+    .slice(0, 50);
+  const ul = $("list");
+  ul.replaceChildren();
+  if (!rows.length) {
+    const li = el("li", "empty");
+    li.append(el("span", "cap", "Koi transaction match nahi hua. Search ya filter badal ke dekho."));
+    ul.append(li);
+  }
+  for (const t of rows) {
+    const li = el("li", t.id === lastAdded ? "fresh" : "");
+    const info = el("div", "info");
+    info.append(el("strong", "", t.note || t.cat), el("span", "muted", `${t.cat}, ${fmtDate(t.date)}`));
+    const amt = el("span", "amt " + t.kind, (t.kind === "income" ? "+" : "−") + inr(t.amt));
+    li.append(el("span", "ico", ICON[t.cat] || "🧾"), info, amt);
+    if (!demo) {
+      const del = el("button", "icon", "Delete");
+      del.type = "button";
+      del.setAttribute("aria-label", "Delete " + (t.note || t.cat));
+      del.onclick = () => {
+        const i = state.tx.findIndex((x) => x.id === t.id);
+        if (i < 0) return;
+        const [gone] = state.tx.splice(i, 1);
+        save();
+        render();
+        toast("Transaction delete ho gaya.", () => { state.tx.push(gone); save(); render(); });
+      };
+      li.append(del);
+    }
+    ul.append(li);
+  }
+}
+
 /* ---------- Render ---------- */
 function render() {
   let inc = 0, exp = 0, mInc = 0, mExp = 0;
-  for (const t of state.tx) {
+  for (const t of view()) {
     const inMonth = t.date.startsWith(month);
     if (t.kind === "income") { inc += t.amt; if (inMonth) mInc += t.amt; }
     else { exp += t.amt; if (inMonth) mExp += t.amt; }
   }
   $("month").textContent = new Date(TY, TM - 1, 1).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
-  $("balance").textContent = inr(inc - exp);
-  $("m-inc").textContent = inr(mInc);
-  $("m-exp").textContent = inr(mExp);
+  countTo("balance", inc - exp);
+  countTo("m-inc", mInc);
+  countTo("m-exp", mExp);
+  drawBreakdown();
+  document.body.classList.toggle("demo", isDemo());
+  $("demo-note").hidden = !isDemo();
 
   const used = Math.round((mExp / state.budget) * 100);
   $("b-amt").textContent = inr(state.budget);
@@ -225,36 +344,19 @@ function render() {
   $("meter").className = "meter" + (used > 100 ? " bad" : used >= 80 ? " warn" : "");
   $("meter").setAttribute("aria-valuenow", Math.min(100, used));
   $("b-note").textContent = mExp <= state.budget
-    ? `${used}% use ho gaya. ${inr(state.budget - mExp)} abhi bacha hai.`
+    ? `${used}% use ho gaya. ${inr(state.budget - mExp)} bacha hai, yaani lagbhag ${inr(Math.floor((state.budget - mExp) / (new Date(TY, TM, 0).getDate() - TD + 1) / 100) * 100)} per din.`
     : `Limit se ${inr(mExp - state.budget)} zyada kharch ho gaya hai.`;
 
   const data = monthSeries();
   drawChart(data);
   $("insight").textContent = insight(data[5].exp, data[4].exp);
 
-  const rows = state.tx
-    .filter((t) => filter === "all" || t.kind === filter)
-    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.t - a.t))
-    .slice(0, 50);
-  const ul = $("list");
-  ul.replaceChildren();
-  if (!rows.length) ul.append(el("li", "cap", "Abhi koi transaction nahi hai. Pehla transaction add karke shuru karo."));
-  for (const t of rows) {
-    const li = el("li");
-    const info = el("div", "info");
-    info.append(el("strong", "", t.note || t.cat), el("span", "muted", `${t.cat}, ${fmtDate(t.date)}`));
-    const amt = el("span", "amt " + t.kind, (t.kind === "income" ? "+" : "−") + inr(t.amt));
-    const del = el("button", "icon", "Delete");
-    del.type = "button";
-    del.setAttribute("aria-label", "Delete " + (t.note || t.cat));
-    del.onclick = () => ask(`Ye ${t.kind} (${inr(t.amt)}) delete karna hai? Ye wapas nahi aayega.`, () => {
-      state.tx = state.tx.filter((x) => x.id !== t.id);
-      save();
-      render();
-    });
-    li.append(info, amt, del);
-    ul.append(li);
-  }
+  renderList();
+}
+
+function fillFilterCats() {
+  const all = ["all", ...new Set([...CATS.expense, ...CATS.income])];
+  $("fcat").replaceChildren(...all.map((c) => { const o = el("option", "", c === "all" ? "All categories" : c); o.value = c; return o; }));
 }
 
 function fillCats(kind) {
@@ -285,12 +387,14 @@ $("tx-form").addEventListener("submit", (e) => {
   if (note.length > 60) return fail("Note 60 characters se chhota rakho.");
   const date = $("date").value;
   if (!validDate(date) || date > today) return fail("Aaj ya usse pehle ki date chuno.");
-  state.tx.push({ id: "t" + Date.now() + Math.random().toString(36).slice(2, 6), kind, cat, note, amt, date, t: Date.now() });
+  lastAdded = "t" + Date.now() + Math.random().toString(36).slice(2, 6);
+  state.tx.push({ id: lastAdded, kind, cat, note, amt, date, t: Date.now() });
   save();
   $("amount").value = "";
   $("note").value = "";
   render();
   say("form-msg", "Transaction add ho gaya.", true);
+  lastAdded = "";
 });
 
 $("b-form").addEventListener("submit", (e) => {
@@ -325,6 +429,52 @@ $("reset").addEventListener("click", () =>
     render();
   }));
 
+$("q").addEventListener("input", renderList);
+$("fcat").addEventListener("change", renderList);
+
+$("theme").addEventListener("click", () => {
+  const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  paintTheme(t);
+  try { localStorage.setItem("pocketwise.theme", t); } catch (e) { /* ignore */ }
+});
+
+$("export-csv").addEventListener("click", () => {
+  if (!state.tx.length) { toast("Export ke liye pehle koi transaction add karo."); return; }
+  const cell = (v) => { v = String(v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+  const lines = ["Date,Type,Category,Note,Amount (INR)"].concat(
+    [...state.tx].sort((a, b) => (a.date < b.date ? -1 : 1))
+      .map((t) => [t.date, t.kind, t.cat, t.note, (t.amt / 100).toFixed(2)].map(cell).join(",")));
+  download(`pocketwise-${today}.csv`, "\ufeff" + lines.join("\r\n"), "text/csv;charset=utf-8");
+});
+
+$("backup").addEventListener("click", () =>
+  download(`pocketwise-backup-${today}.json`, JSON.stringify({ app: "pocketwise", v: 1, budget: state.budget, tx: state.tx }, null, 2), "application/json"));
+
+$("restore").addEventListener("click", () => $("import").click());
+$("import").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  try {
+    if (f.size > 5e6) throw new Error("big");
+    const d = JSON.parse(await f.text());
+    const tx = (Array.isArray(d.tx) ? d.tx : []).filter(okTx);
+    if (!tx.length) throw new Error("empty");
+    const budget = Number.isInteger(d.budget) && d.budget > 0 && d.budget <= MAX_PAISE ? d.budget : DEFAULT_BUDGET;
+    ask(`${tx.length} transactions restore karne hain? Abhi ka data replace ho jayega.`, () => {
+      state = { budget, tx };
+      save();
+      render();
+      toast("Backup restore ho gaya.");
+    }, "Restore");
+  } catch (err) { toast("Ye valid PocketWise backup file nahi hai."); }
+});
+
+// If the app stays open past midnight, reload so "today" and the month are correct.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && iso(new Date()) !== today) location.reload();
+});
+
 let resizeTimer;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
@@ -335,6 +485,9 @@ window.addEventListener("resize", () => {
 $("date").value = today;
 $("date").max = today;
 fillCats("expense");
+fillFilterCats();
+paintTheme(document.documentElement.dataset.theme || "light");
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 for (const [title, text] of TIPS) {
   const tip = el("div", "tip");
   tip.append(el("strong", "", title), el("span", "muted", text));

@@ -6,7 +6,8 @@
 <title>PocketWise | Student Budget Tracker</title>
 <meta name="description" content="PocketWise ek simple student budget tracker hai: income, kharcha, monthly limit aur 6 mahine ka graph. Data aapke device par hi rehta hai.">
 <meta name="theme-color" content="#1B4332">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231B4332'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='%23F4F0E6' font-family='Georgia' font-weight='bold'>P</text></svg>">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231B4332'/%3E%3Ctext x='16' y='23' font-size='20' text-anchor='middle' fill='%23F4F0E6' font-family='Georgia' font-weight='bold'%3EP%3C/text%3E%3C/svg%3E">
+<script>try{var t=localStorage.getItem("pocketwise.theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@500;600&family=Outfit:wght@400;500;600&display=swap">
@@ -17,16 +18,19 @@
   <span class="logo" aria-hidden="true">P</span>
   <div><h1>PocketWise</h1><p class="muted">Student Budget Tracker</p></div>
   <p id="month" class="pill"></p>
+  <button id="theme" class="iconbtn" type="button" aria-label="Switch to dark mode">☾</button>
 </div></header>
 
 <main class="wrap">
-  <section class="stats" aria-label="Summary">
+  <p id="demo-note" class="demo-note" hidden><strong>Ye sirf sample preview hai.</strong> Neeche apna pehla transaction add karo, sample apne aap hat jayega aur tumhara data save hone lagega.</p>
+
+  <section class="stats ghostable" aria-label="Summary">
     <article class="stat dark"><p class="label">Total Balance</p><p id="balance" class="num"></p><p class="cap">Ab tak ki total income minus kharcha.</p></article>
     <article class="stat"><p class="label">Income This Month</p><p id="m-inc" class="num"></p><p class="cap">Is mahine kitna aaya.</p></article>
     <article class="stat"><p class="label">Expenses This Month</p><p id="m-exp" class="num"></p><p class="cap">Is mahine kitna kharch hua.</p></article>
   </section>
 
-  <section class="card chart">
+  <section class="card chart ghostable">
     <div class="head">
       <h2>Monthly Overview</h2>
       <ul class="legend" aria-hidden="true"><li><i class="k"></i>Income</li><li><i class="k exp"></i>Expenses</li><li><i class="k lim"></i>Limit</li></ul>
@@ -40,13 +44,21 @@
     <h2>Monthly Limit</h2>
     <p class="cap">Mahine ka maximum kharcha jo tum set karna chahte ho.</p>
     <p id="b-amt" class="num"></p>
+    <div class="ghostable">
     <div id="meter" class="meter" role="progressbar" aria-label="Budget used" aria-valuemin="0" aria-valuemax="100"><span id="b-fill"></span></div>
     <p id="b-note" class="cap"></p>
+    </div>
     <form id="b-form" novalidate>
       <label for="b-in">New limit (₹)</label>
       <div class="row"><input id="b-in" inputmode="numeric" autocomplete="off" placeholder="10000"><button class="btn" type="submit">Save Limit</button></div>
       <p id="b-msg" class="msg" role="status"></p>
     </form>
+  </section>
+
+  <section class="card breakdown-card ghostable">
+    <h2>Where Your Money Went</h2>
+    <p class="cap">Is mahine ka kharcha category ke hisaab se.</p>
+    <div id="breakdown"></div>
   </section>
 
   <section class="card form">
@@ -76,7 +88,11 @@
       <button type="button" data-f="income" aria-pressed="false">Income</button>
       <button type="button" data-f="expense" aria-pressed="false">Expenses</button>
     </div>
-    <ul id="list"></ul>
+    <div class="filters">
+      <input id="q" type="search" placeholder="Search notes or category" aria-label="Search transactions" autocomplete="off">
+      <select id="fcat" aria-label="Filter by category"></select>
+    </div>
+    <ul id="list" class="ghostable"></ul>
   </section>
 
   <section class="card about">
@@ -89,7 +105,7 @@
       <li>Date check karo (by default aaj ki hoti hai) aur Add Transaction dabao.</li>
       <li>Monthly Limit mein mahine ka budget set karo. Bar ka color hara, peela ya laal hokar batata hai ki limit kitni use hui.</li>
       <li>Monthly Overview graph mein pichhle 6 mahine ki income aur kharcha compare karo.</li>
-      <li>Galti ho jaye to Recent Activity mein Delete dabao. Shuru ka sample data hatane ke liye neeche Reset all data use karo.</li>
+      <li>Galti se delete ho jaye to neeche Undo dabao. Pehle sample dikhta hai, tumhara pehla transaction add hote hi wo hat jata hai.</li>
     </ol>
   </section>
 
@@ -100,17 +116,26 @@
 
   <footer>
     <p>Data sirf is browser mein save hota hai. PocketWise kisi bank se connect nahi hota aur paise move nahi karta.</p>
-    <button id="reset" class="link" type="button">Reset all data</button>
+    <p>Phone ya browser badalne se pehle Backup data download kar lo.</p>
+    <div class="tools">
+      <button id="export-csv" class="link" type="button">Export CSV</button>
+      <button id="backup" class="link" type="button">Backup data</button>
+      <button id="restore" class="link" type="button">Restore backup</button>
+      <button id="reset" class="link" type="button">Reset all data</button>
+    </div>
+    <input id="import" type="file" accept=".json,application/json" hidden>
   </footer>
 </main>
 
 <dialog id="confirm">
   <form method="dialog">
     <p id="confirm-msg"></p>
-    <div class="row"><button value="no">Cancel</button><button value="yes" class="danger">Delete</button></div>
+    <div class="row"><button value="no">Cancel</button><button id="confirm-yes" value="yes" class="danger">Delete</button></div>
   </form>
 </dialog>
 
+<div id="toast" role="status" aria-live="polite" hidden><span id="toast-msg"></span><button id="toast-undo" type="button">Undo</button></div>
+<noscript><p style="padding:16px">PocketWise chalane ke liye JavaScript on karo.</p></noscript>
 <script src="script.js"></script>
 </body>
 </html>
