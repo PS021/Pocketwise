@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PocketWise | Student Budget Tracker</title>
+<meta name="description" content="PocketWise ek simple student budget tracker hai: income, kharcha, monthly limit aur 6 mahine ka graph. Data aapke device par hi rehta hai.">
+<meta name="theme-color" content="#1B4332">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231B4332'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='%23F4F0E6' font-family='Georgia' font-weight='bold'>P</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@500;600&family=Outfit:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <span class="logo" aria-hidden="true">P</span>
+  <div><h1>PocketWise</h1><p class="muted">Student Budget Tracker</p></div>
+  <p id="month" class="pill"></p>
+</div></header>
+
+<main class="wrap">
+  <section class="stats" aria-label="Summary">
+    <article class="stat dark"><p class="label">Total Balance</p><p id="balance" class="num"></p><p class="cap">Ab tak ki total income minus kharcha.</p></article>
+    <article class="stat"><p class="label">Income This Month</p><p id="m-inc" class="num"></p><p class="cap">Is mahine kitna aaya.</p></article>
+    <article class="stat"><p class="label">Expenses This Month</p><p id="m-exp" class="num"></p><p class="cap">Is mahine kitna kharch hua.</p></article>
+  </section>
+
+  <section class="card chart">
+    <div class="head">
+      <h2>Monthly Overview</h2>
+      <ul class="legend" aria-hidden="true"><li><i class="k"></i>Income</li><li><i class="k exp"></i>Expenses</li><li><i class="k lim"></i>Limit</li></ul>
+    </div>
+    <p class="cap">Pichhle 6 mahine ki income aur kharche ka comparison.</p>
+    <div id="chart"></div>
+    <p id="insight" class="insight"></p>
+  </section>
+
+  <section class="card budget">
+    <h2>Monthly Limit</h2>
+    <p class="cap">Mahine ka maximum kharcha jo tum set karna chahte ho.</p>
+    <p id="b-amt" class="num"></p>
+    <div id="meter" class="meter" role="progressbar" aria-label="Budget used" aria-valuemin="0" aria-valuemax="100"><span id="b-fill"></span></div>
+    <p id="b-note" class="cap"></p>
+    <form id="b-form" novalidate>
+      <label for="b-in">New limit (₹)</label>
+      <div class="row"><input id="b-in" inputmode="numeric" autocomplete="off" placeholder="10000"><button class="btn" type="submit">Save Limit</button></div>
+      <p id="b-msg" class="msg" role="status"></p>
+    </form>
+  </section>
+
+  <section class="card form">
+    <h2>Add Transaction</h2>
+    <form id="tx-form" novalidate>
+      <div class="seg">
+        <label><input type="radio" name="kind" value="expense" checked><span>Expense</span></label>
+        <label><input type="radio" name="kind" value="income"><span>Income</span></label>
+      </div>
+      <label for="amount">Amount (₹)</label>
+      <input id="amount" inputmode="decimal" autocomplete="off" placeholder="0">
+      <label for="category">Category</label>
+      <select id="category"></select>
+      <label for="note">Note (optional)</label>
+      <input id="note" maxlength="60" placeholder="Jaise chai, bus pass, stipend">
+      <label for="date">Date</label>
+      <input id="date" type="date">
+      <p id="form-msg" class="msg" role="status"></p>
+      <button class="btn full" type="submit">Add Transaction</button>
+    </form>
+  </section>
+
+  <section class="card list">
+    <h2>Recent Activity</h2>
+    <div class="tabs" id="tabs">
+      <button type="button" data-f="all" class="on" aria-pressed="true">All</button>
+      <button type="button" data-f="income" aria-pressed="false">Income</button>
+      <button type="button" data-f="expense" aria-pressed="false">Expenses</button>
+    </div>
+    <ul id="list"></ul>
+  </section>
+
+  <section class="card about">
+    <h2>What is PocketWise?</h2>
+    <p>PocketWise ek simple student budget tracker hai. Isse tum apni income aur kharcha note kar sakte ho, monthly limit set kar sakte ho, aur graph mein dekh sakte ho ki paisa kahan ja raha hai.</p>
+    <p>Koi account ya login nahi chahiye. Sab data tumhare browser mein hi save hota hai.</p>
+    <h2 class="gap">How to Use</h2>
+    <ol class="steps">
+      <li>Add Transaction mein Expense ya Income chuno, amount daalo aur category select karo.</li>
+      <li>Date check karo (by default aaj ki hoti hai) aur Add Transaction dabao.</li>
+      <li>Monthly Limit mein mahine ka budget set karo. Bar ka color hara, peela ya laal hokar batata hai ki limit kitni use hui.</li>
+      <li>Monthly Overview graph mein pichhle 6 mahine ki income aur kharcha compare karo.</li>
+      <li>Galti ho jaye to Recent Activity mein Delete dabao. Shuru ka sample data hatane ke liye neeche Reset all data use karo.</li>
+    </ol>
+  </section>
+
+  <section class="card tips">
+    <h2>Money Tips</h2>
+    <div id="tips"></div>
+  </section>
+
+  <footer>
+    <p>Data sirf is browser mein save hota hai. PocketWise kisi bank se connect nahi hota aur paise move nahi karta.</p>
+    <button id="reset" class="link" type="button">Reset all data</button>
+  </footer>
+</main>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <p id="confirm-msg"></p>
+    <div class="row"><button value="no">Cancel</button><button value="yes" class="danger">Delete</button></div>
+  </form>
+</dialog>
+
+<script src="script.js"></script>
+</body>
+</html>
