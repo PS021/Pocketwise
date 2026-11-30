@@ -15,4 +15,4 @@ Features
 
 Tech Stack
 
-- Add your project's actual technologies here.i
+- Add your project's actual technologies here.
