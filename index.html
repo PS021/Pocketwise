@@ -31,9 +31,9 @@
 <dialog id="add" aria-labelledby="add-h">
   <form id="add-form" novalidate>
     <h2 id="add-h">Add Transaction</h2>
-    <div class="seg">
-      <label><input type="radio" name="kind" value="expense" checked><span>Expense</span></label>
-      <label><input type="radio" name="kind" value="income"><span>Income</span></label>
+    <div class="seg" role="group" aria-label="Transaction type">
+      <button type="button" data-kind="expense" class="on" aria-pressed="true">Expense</button>
+      <button type="button" data-kind="income" aria-pressed="false">Income</button>
     </div>
     <label for="amount">Amount (₹)</label>
     <input id="amount" inputmode="decimal" autocomplete="off" placeholder="0">
@@ -44,7 +44,7 @@
     <label for="date">Date</label>
     <input id="date" type="date">
     <p id="form-msg" class="msg" role="status"></p>
-    <div class="row end"><button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn" type="submit">Add Transaction</button></div>
+    <div class="row end"><button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn" id="add-sub" type="submit">Add Expense</button></div>
   </form>
 </dialog>
 
