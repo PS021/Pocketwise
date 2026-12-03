@@ -40,10 +40,8 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const pad = (n) => String(n).padStart(2, "0");
 const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const todayStr = () => iso(new Date());          // always fresh: the app can stay open across midnight
-const monthKey = () => todayStr().slice(0, 7);
-const SAMPLE_ID = /^s\d+$/;
-const newId = () => (crypto.randomUUID ? crypto.randomUUID() : "t" + Date.now() + Math.random().toString(36).slice(2, 8));
+const today = iso(new Date()), month = today.slice(0, 7);
+const [TY, TM, TD] = today.split("-").map(Number);
 const RM = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const inr = (p) => {
@@ -57,12 +55,11 @@ const fmtDate = (s) => { const [, m, d] = s.split("-").map(Number); return `${d}
 function validDate(s) {
   if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const [y, m, d] = s.split("-").map(Number), x = new Date(y, m - 1, d);
-  return y >= 2000 && x.getFullYear() === y && x.getMonth() === m - 1 && x.getDate() === d;
+  return x.getFullYear() === y && x.getMonth() === m - 1 && x.getDate() === d;
 }
 
 /* ===== Data layer (localStorage now; swap these for an API/database later) ===== */
 function sample() {
-  const [TY, TM, TD] = todayStr().split("-").map(Number);
   const at = (b, d) => iso(new Date(TY, TM - 1 - b, b ? d : Math.min(d, TD)));
   const rows = [
     [0, 1, "income", "Scholarship", "Semester stipend", 12000], [0, 2, "expense", "Rent & stay", "Hostel room", 4200],
@@ -83,48 +80,23 @@ function sample() {
   return rows.map(([b, d, kind, cat, note, r], i) => ({ id: "s" + i, kind, cat, note, amt: Math.round(r * 100), date: at(b, d), t: i }));
 }
 const okAmt = (n) => Number.isInteger(n) && n > 0 && n <= MAXP;
-const BAK = KEY + ".backup", BAD = KEY + ".corrupt";
-let loadNotice = "";
-function normTx(x, seen) { // repair what is safe to repair; never guess money or dates
-  if (!x || typeof x !== "object") return null;
-  const kind = String(x.kind ?? x.type ?? "").toLowerCase();
-  if ((kind !== "income" && kind !== "expense") || !okAmt(x.amt) || !validDate(x.date)) return null;
-  let id = typeof x.id === "string" && x.id ? x.id : newId();
-  while (seen.has(id)) id = newId();
-  seen.add(id);
-  const cat = typeof x.cat === "string" && x.cat.trim() ? x.cat.trim().slice(0, 40) : "Other";
-  return { ...x, id, kind, cat, note: typeof x.note === "string" ? x.note : "", t: Number.isFinite(x.t) ? x.t : Date.now() };
-}
-const fresh = () => ({ budget: DEF_BUDGET, goal: { ...DEF_GOAL }, tx: sample(), sample: true, rejected: [], rest: {} });
+const okTx = (x) => !!x && (x.kind === "income" || x.kind === "expense") && typeof x.id === "string" && typeof x.note === "string" &&
+  typeof x.cat === "string" && CATS[x.kind].includes(x.cat) && okAmt(x.amt) && validDate(x.date) && Number.isFinite(x.t);
 function load() {
-  let raw = null;
-  try { raw = localStorage.getItem(KEY); } catch (e) { return fresh(); }
-  if (raw === null) return fresh();
-  try { if (!localStorage.getItem(BAK)) localStorage.setItem(BAK, raw); } catch (e) { /* ignore */ }
-  let s = null;
-  try { s = JSON.parse(raw); } catch (e) { /* handled below */ }
-  if (!s || typeof s !== "object" || !Array.isArray(s.tx)) {
-    try { localStorage.setItem(BAD + "." + Date.now(), raw); } catch (e) { /* ignore */ }
-    loadNotice = "Purana data padh nahi paaya. Uski copy browser mein safe rakhi gayi hai.";
-    return fresh();
-  }
-  const seen = new Set(), tx = [], rejected = Array.isArray(s.rejected) ? [...s.rejected] : [];
-  for (const x of s.tx) { const n = normTx(x, seen); if (n) tx.push(n); else rejected.push(x); }
-  const { budget, goal: g, sample: sm, tx: _tx, rejected: _rj, ...rest } = s;
-  const gok = g && typeof g.name === "string" && g.name.trim() && g.name.length <= 30 && okAmt(g.target);
-  return { budget: okAmt(budget) ? budget : DEF_BUDGET, goal: gok ? { name: g.name, target: g.target } : { ...DEF_GOAL }, tx, sample: sm === true, rejected, rest };
-}
-function save() {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ ...state.rest, budget: state.budget, goal: state.goal, tx: state.tx, sample: state.sample, rejected: state.rejected }));
-    return true;
-  } catch (e) { toast("Data save nahi ho paaya. Browser storage full ya blocked hai."); return false; }
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (s && Array.isArray(s.tx)) {
+      const g = s.goal, gok = g && typeof g.name === "string" && g.name.trim() && g.name.length <= 30 && okAmt(g.target);
+      return { budget: okAmt(s.budget) ? s.budget : DEF_BUDGET, goal: gok ? { name: g.name, target: g.target } : { ...DEF_GOAL }, tx: s.tx.filter(okTx), sample: s.sample === true };
+    }
+  } catch (e) { /* first visit or blocked storage */ }
+  return { budget: DEF_BUDGET, goal: { ...DEF_GOAL }, tx: sample(), sample: true };
 }
-let state = load(), filter = "all", query = "", cur = "home", editId = null, addKind = "expense";
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* blocked or full */ } };
+let state = load(), filter = "all", query = "", cur = "home";
 
 /* ===== Calculations ===== */
 function sums() {
-  const month = monthKey();
   let inc = 0, exp = 0, mi = 0, me = 0;
   for (const t of state.tx) {
     const m = t.date.startsWith(month);
@@ -133,7 +105,7 @@ function sums() {
   return { inc, exp, bal: inc - exp, mi, me };
 }
 function series() {
-  const [TY, TM] = todayStr().split("-").map(Number), out = [];
+  const out = [];
   for (let i = 5; i >= 0; i--) {
     const d = new Date(TY, TM - 1 - i, 1);
     out.push({ key: `${d.getFullYear()}-${pad(d.getMonth() + 1)}`, label: MON[d.getMonth()], inc: 0, exp: 0 });
@@ -143,7 +115,7 @@ function series() {
 }
 function byCat() {
   const o = {};
-  for (const t of state.tx) if (t.kind === "expense" && t.date.startsWith(monthKey())) { const c = CATS.expense.includes(t.cat) ? t.cat : "Other"; o[c] = (o[c] || 0) + t.amt; }
+  for (const t of state.tx) if (t.kind === "expense" && t.date.startsWith(month)) o[t.cat] = (o[t.cat] || 0) + t.amt;
   return CATS.expense.map((c, i) => ({ c, v: o[c] || 0, col: COLORS[i] })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
 }
 const moodOf = () => { const u = sums().me / state.budget; return u > 1 ? "panic" : u >= 0.8 ? "worry" : "happy"; };
@@ -156,21 +128,23 @@ function insight(cur, prev) {
 }
 
 /* ===== Characters (inline SVG) ===== */
-const ink = "#1B2A22", drop = (x, y) => `<path d="M${x} ${y}q6 9 0 13q-6-4 0-13z" fill="#7CC7FF"/>`;
-function face(m, cx, ey, my, gap, r) {
-  const eye = (x) => m === "relief"
-    ? `<path d="M${x - 6} ${ey + 2}q6-8 12 0" stroke="${ink}" stroke-width="3.2" fill="none" stroke-linecap="round"/>`
-    : `<ellipse cx="${x}" cy="${ey}" rx="${r}" ry="${m === "panic" ? r + 2 : r + 1}" fill="${ink}"/><circle cx="${x + 1.6}" cy="${ey - 2}" r="1.6" fill="#fff"/>`;
-  const line = (d) => `<path d="${d}" stroke="${ink}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`;
-  const mouth = m === "panic" ? `<ellipse cx="${cx}" cy="${my + 3}" rx="6" ry="7.5" fill="${ink}"/>`
-    : m === "worry" ? line(`M${cx - 8} ${my + 4}Q${cx} ${my - 2} ${cx + 8} ${my + 4}`)
-    : line(`M${cx - 10} ${my}Q${cx} ${my + (m === "relief" ? 14 : 11)} ${cx + 10} ${my}`);
-  return eye(cx - gap) + eye(cx + gap) + mouth;
+const MOUTH = { happy: "M44 76q16 14 32 0", worry: "M44 80q8-6 16 0t16 0", panic: "M50 76q10-10 20 0q-10 16-20 0z", relief: "M44 74q16 16 32 0" };
+const sweat = '<path d="M96 28q7 11 0 16q-7-5 0-16z" fill="#7CC7FF"/>';
+function coiny(m) {
+  const r = m === "panic" ? 8 : 6;
+  return `<svg viewBox="0 0 120 120" role="img" aria-label="Coiny mascot"><circle cx="60" cy="60" r="54" fill="url(#gold)"/><circle cx="60" cy="60" r="46" fill="none" stroke="#B98A1E" stroke-width="2" opacity=".5"/>
+<text x="60" y="36" font-size="15" font-weight="700" text-anchor="middle" fill="#B98A1E">₹</text>
+<ellipse cx="44" cy="56" rx="6" ry="${r + 1}" fill="#1B2A22"/><ellipse cx="76" cy="56" rx="6" ry="${r + 1}" fill="#1B2A22"/>
+<circle cx="46" cy="53" r="2" fill="#fff"/><circle cx="78" cy="53" r="2" fill="#fff"/><circle cx="34" cy="70" r="6" fill="#F08A5D" opacity=".45"/><circle cx="86" cy="70" r="6" fill="#F08A5D" opacity=".45"/>
+<path d="${MOUTH[m]}" stroke="#1B2A22" stroke-width="4" stroke-linecap="round" fill="${m === "panic" ? "#1B2A22" : "none"}"/>${m === "panic" || m === "worry" ? sweat : ""}</svg>`;
 }
-const coiny = (m) => `<svg viewBox="0 0 120 120" role="img" aria-label="Coiny mascot"><circle cx="60" cy="60" r="54" fill="url(#gold)"/><circle cx="60" cy="60" r="46" fill="none" stroke="#B98A1E" stroke-width="2" opacity=".5"/>
-<text x="60" y="36" font-size="15" font-weight="700" text-anchor="middle" fill="#B98A1E">₹</text><circle cx="33" cy="68" r="6" fill="#F08A5D" opacity=".4"/><circle cx="87" cy="68" r="6" fill="#F08A5D" opacity=".4"/>${face(m, 60, 54, 72, 16, 5.5)}${m === "panic" || m === "worry" ? drop(94, 26) : ""}</svg>`;
-const kid = (m) => `<svg viewBox="0 0 120 120" role="img" aria-label="Rohan"><path d="M16 120q4-32 44-32t44 32z" fill="#2E6F57"/><rect x="52" y="74" width="16" height="16" rx="6" fill="#D49A74"/>
-<circle cx="60" cy="52" r="27" fill="#E7B48F"/><path d="M32 50q0-28 28-28t28 28q-14-14-28-14t-28 14z" fill="${ink}"/><circle cx="39" cy="63" r="4.5" fill="#F08A5D" opacity=".35"/><circle cx="81" cy="63" r="4.5" fill="#F08A5D" opacity=".35"/>${face(m, 60, 54, 66, 12, 4.2)}${m === "panic" || m === "worry" ? drop(96, 38) : ""}</svg>`;
+function kid(m) {
+  const eyes = m === "relief" ? '<path d="M41 56q6-7 12 0M67 56q6-7 12 0" stroke="#1B2A22" stroke-width="3.5" fill="none" stroke-linecap="round"/>'
+    : `<circle cx="47" cy="56" r="${m === "panic" ? 6 : 4.5}" fill="#1B2A22"/><circle cx="73" cy="56" r="${m === "panic" ? 6 : 4.5}" fill="#1B2A22"/>`;
+  return `<svg viewBox="0 0 120 120" role="img" aria-label="Rohan"><path d="M16 120q4-32 44-32t44 32z" fill="#2E6F57"/><rect x="52" y="74" width="16" height="16" rx="6" fill="#D49A74"/>
+<circle cx="60" cy="52" r="27" fill="#E7B48F"/><path d="M32 50q0-28 28-28t28 28q-14-14-28-14t-28 14z" fill="#1B2A22"/>${eyes}
+<path d="${MOUTH[m]}" stroke="#1B2A22" stroke-width="3.5" stroke-linecap="round" fill="${m === "panic" ? "#1B2A22" : "none"}" transform="translate(0 -2)"/>${m === "panic" || m === "worry" ? sweat : ""}</svg>`;
+}
 
 /* ===== Views ===== */
 const VIEWS = {
@@ -190,7 +164,7 @@ const VIEWS = {
     const s = sums(), m = moodOf(), used = Math.round((s.me / state.budget) * 100), sv = s.mi - s.me;
     const stat = (cls, lb, n, cap) => `<article class="stat ${cls}"><p class="lb">${lb}</p><p class="n" data-n="${n}">${inr(n)}</p><p class="cap">${cap}</p></article>`;
     return `<div class="page-h"><h1>Dashboard</h1></div>
-${notices()}
+${state.sample ? '<p class="note">Ye sirf sample preview hai. Apna pehla transaction add karo, sample apne aap hat jayega.</p>' : ""}
 <div class="grid"><section class="card hello span12"><div class="mc">${coiny(m)}</div><div><p class="eyebrow">Coiny says</p><p class="say">${SAY[m]}</p></div></section>
 ${stat("main", "Total Balance", s.bal, "Ab tak ki total income minus kharcha.")}${stat("", "Income This Month", s.mi, "Is mahine kitna aaya.")}
 ${stat("", "Expenses This Month", s.me, "Is mahine kitna kharch hua.")}${stat("wide", "Saved This Month", sv, "Is mahine ki income minus kharcha.")}
@@ -223,13 +197,6 @@ ${stat("", "Expenses This Month", s.me, "Is mahine kitna kharch hua.")}${stat("w
   },
 };
 
-function notices() {
-  let h = "";
-  if (loadNotice) h += `<p class="note">${esc(loadNotice)}</p>`;
-  if (state.rejected.length) h += `<p class="note">${state.rejected.length} purani entries samajh nahi aayi. Unhe delete nahi kiya gaya, safe rakha hai.</p>`;
-  if (state.sample) h += '<p class="note">Ye sirf sample preview hai. Apna pehla transaction add karo, sample apne aap hat jayega.</p>';
-  return h;
-}
 function donut() {
   const d = byCat(), tot = d.reduce((a, x) => a + x.v, 0);
   if (!tot) return '<p class="cap">Is mahine abhi koi kharcha nahi hua.</p>';
@@ -296,8 +263,8 @@ function refreshList() {
   const rows = state.tx.filter((t) => (filter === "all" || t.kind === filter) && (!q || t.note.toLowerCase().includes(q) || t.cat.toLowerCase().includes(q)))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.t - a.t));
   $("#count").textContent = `${rows.length} entries`;
-  ul.innerHTML = rows.length ? rows.slice(0, 100).map((t) => `<li><i style="background:${t.kind === "income" ? "var(--mint)" : COLORS[CATS.expense.indexOf(t.cat)] || COLORS[7]}"></i><div class="info"><strong>${esc(t.note || t.cat)}</strong><span class="muted">${esc(t.cat)}, ${fmtDate(t.date)}</span></div>
-<span class="amt ${t.kind}">${t.kind === "income" ? "+" : "−"}${inr(t.amt)}</span><div class="acts"><button class="icon" type="button" data-act="edit" data-id="${esc(t.id)}" aria-label="Edit ${esc(t.note || t.cat)}">Edit</button><button class="icon" type="button" data-act="del" data-id="${esc(t.id)}" aria-label="Delete ${esc(t.note || t.cat)}">Delete</button></div></li>`).join("")
+  ul.innerHTML = rows.length ? rows.slice(0, 100).map((t) => `<li><i style="background:${t.kind === "income" ? "var(--mint)" : COLORS[CATS.expense.indexOf(t.cat)]}"></i><div class="info"><strong>${esc(t.note || t.cat)}</strong><span class="muted">${esc(t.cat)}, ${fmtDate(t.date)}</span></div>
+<span class="amt ${t.kind}">${t.kind === "income" ? "+" : "−"}${inr(t.amt)}</span><button class="icon" type="button" data-act="del" data-id="${esc(t.id)}" aria-label="Delete ${esc(t.note || t.cat)}">Delete</button></li>`).join("")
     : `<li class="cap">${state.tx.length ? "Koi match nahi mila." : "Abhi koi transaction nahi hai. Pehla transaction add karke shuru karo."}</li>`;
 }
 function route(anim = true) {
@@ -319,43 +286,22 @@ function ask(msg, onYes) {
   $("#confirm-msg").textContent = msg; d.returnValue = ""; d.onclose = () => { if (d.returnValue === "yes") onYes(); }; d.showModal();
 }
 function fillCats(kind) { $("#category").replaceChildren(...CATS[kind].map((c) => { const o = document.createElement("option"); o.value = o.textContent = c; return o; })); }
-function setKind(k, cat) {
-  addKind = k;
-  $$(".seg button").forEach((b) => { const on = b.dataset.kind === k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
-  const keep = cat || $("#category").value;
-  fillCats(k);
-  if (cat && !CATS[k].includes(cat)) { const o = document.createElement("option"); o.value = o.textContent = cat; $("#category").append(o); }
-  if ([...$("#category").options].some((o) => o.value === keep)) $("#category").value = keep;
-  $("#add-sub").textContent = editId ? "Save Changes" : k === "income" ? "Add Income" : "Add Expense";
-}
-function openAdd(id) {
-  const t = id ? state.tx.find((x) => x.id === id) : null;
-  editId = t ? t.id : null;
-  $("#add-form").reset(); $("#add-h").textContent = t ? "Edit Transaction" : "Add Transaction";
-  setKind(t ? t.kind : "expense", t && t.cat);
-  $("#amount").value = t ? `${Math.floor(t.amt / 100)}${t.amt % 100 ? "." + pad(t.amt % 100) : ""}` : "";
-  $("#note").value = t ? t.note : ""; $("#date").value = t ? t.date : todayStr(); $("#date").max = todayStr(); $("#form-msg").textContent = "";
+function openAdd() {
+  $("#add-form").reset(); fillCats("expense"); $("#date").value = today; $("#date").max = today; $("#form-msg").textContent = "";
   $("#add").showModal(); $("#amount").focus();
 }
 const FORMS = {
   "add-form"() {
-    const fail = (m) => say("#form-msg", m, false), kind = addKind, raw = $("#amount").value.replace(/[₹,\s]/g, "");
+    const fail = (m) => say("#form-msg", m, false), kind = $('input[name="kind"]:checked').value, raw = $("#amount").value.replace(/[₹,\s]/g, "");
     if (!/^\d+(\.\d{1,2})?$/.test(raw)) return fail("Amount number mein daalo, jaise 250 ya 99.50.");
     const amt = Math.round(parseFloat(raw) * 100);
     if (amt <= 0 || amt > MAXP) return fail("Amount 0 se zyada aur ₹10,00,000 tak hona chahiye.");
-    const cat = $("#category").value; if (!cat) return fail("Category chuno.");
-    const note = $("#note").value.replace(/[\u0000-\u001F\u007F]/g, " ").trim().replace(/\s+/g, " "); if (note.length > 60) return fail("Note 60 characters se chhota rakho.");
-    const date = $("#date").value; if (!validDate(date) || date > todayStr()) return fail("Aaj ya usse pehle ki date chuno.");
-    if (editId) {
-      const t = state.tx.find((x) => x.id === editId); if (!t) return fail("Ye entry ab nahi mili. Dialog band karke dobara try karo.");
-      Object.assign(t, { kind, cat, note, amt, date, u: Date.now() });
-      if (SAMPLE_ID.test(t.id)) t.id = newId(); // an edited sample row becomes real data
-    } else {
-      if (state.sample) { state.tx = state.tx.filter((x) => !SAMPLE_ID.test(x.id)); state.sample = false; }
-      state.tx.push({ id: newId(), kind, cat, note, amt, date, t: Date.now() });
-    }
-    const ok = save(); $("#add").close(); route(false);
-    if (ok) toast(`${kind === "income" ? "Income" : "Expense"} ${editId ? "update" : "add"} ho gaya: ${inr(amt)}`);
+    const cat = $("#category").value; if (!CATS[kind].includes(cat)) return fail("Category chuno.");
+    const note = $("#note").value.trim().replace(/\s+/g, " "); if (note.length > 60) return fail("Note 60 characters se chhota rakho.");
+    const date = $("#date").value; if (!validDate(date) || date > today) return fail("Aaj ya usse pehle ki date chuno.");
+    if (state.sample) { state.tx = []; state.sample = false; }
+    state.tx.push({ id: "t" + Date.now() + Math.random().toString(36).slice(2, 6), kind, cat, note, amt, date, t: Date.now() });
+    save(); $("#add").close(); route(false); toast("Transaction add ho gaya.");
   },
   "limit-form"() {
     const v = $("#b-in").value.replace(/[₹,\s]/g, "");
@@ -371,17 +317,15 @@ const FORMS = {
 };
 document.addEventListener("submit", (e) => { const h = FORMS[e.target.id]; if (h) { e.preventDefault(); h(); } });
 document.addEventListener("input", (e) => { if (e.target.id === "q") { query = e.target.value; refreshList(); } });
+document.addEventListener("change", (e) => { if (e.target.name === "kind") fillCats(e.target.value); });
 document.addEventListener("click", (e) => {
-  const b = e.target.closest("[data-act],[data-f],[data-kind]"); if (!b) return;
-  if (b.dataset.kind) { setKind(b.dataset.kind); return; }
+  const b = e.target.closest("[data-act],[data-f]"); if (!b) return;
   if (b.dataset.f) { filter = b.dataset.f; $$("[data-f]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); refreshList(); return; }
   const a = b.dataset.act;
   if (a === "add") openAdd();
-  else if (a === "edit") openAdd(b.dataset.id);
   else if (a === "close") $("#add").close();
   else if (a === "del") { const t = state.tx.find((x) => x.id === b.dataset.id); if (t) ask(`Ye ${t.kind} (${inr(t.amt)}) delete karna hai? Ye wapas nahi aayega.`, () => { state.tx = state.tx.filter((x) => x.id !== t.id); save(); refreshList(); toast("Transaction delete ho gaya."); }); }
-  else if (a === "reset") ask("Saare transactions delete karke limit aur goal reset karne hain? Ye wapas nahi aayega.", () => { try { localStorage.setItem(KEY + ".beforeReset", localStorage.getItem(KEY) || ""); } catch (e) { /* ignore */ }
-    state = { budget: DEF_BUDGET, goal: { ...DEF_GOAL }, tx: [], sample: false, rejected: [], rest: {} }; save(); route(false); });
+  else if (a === "reset") ask("Saare transactions delete karke limit aur goal reset karne hain? Ye wapas nahi aayega.", () => { state = { budget: DEF_BUDGET, goal: { ...DEF_GOAL }, tx: [], sample: false }; save(); route(false); });
 });
 
 /* ===== Start ===== */
@@ -389,9 +333,4 @@ $("#nav").innerHTML = PAGES.map(([k, l]) => `<a href="#${k}" data-p="${k}">${l}<
 $("#tabs").innerHTML = PAGES.map(([k, l, p]) => `<a href="#${k}" data-p="${k}">${ic(p)}${l}</a>`).join("");
 let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(drawChart, 120); });
 addEventListener("hashchange", () => route());
-addEventListener("storage", (e) => { if (e.key === KEY) { state = load(); route(false); } }); // another tab saved: sync, never overwrite
-let lastDay = todayStr();
-const dayCheck = () => { if (todayStr() !== lastDay) { lastDay = todayStr(); $("#date").max = lastDay; route(false); } };
-document.addEventListener("visibilitychange", () => { if (!document.hidden) dayCheck(); });
-setInterval(dayCheck, 60000);
 route();
